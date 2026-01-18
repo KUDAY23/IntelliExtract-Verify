@@ -1,0 +1,7 @@
+{
+  "name": "IntelliExtract & Verify",
+  "description": "An advanced AI-powered platform for extracting structured information from semi-categorized data (resumes, invoices, logs) and verifying its consistency, accuracy, and authenticity using Gemini 3.",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
