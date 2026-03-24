@@ -32,4 +32,10 @@ export interface ProcessResult {
   entities: ExtractedEntity[];
   verificationResults: VerificationCheck[];
   overallConfidence: number;
+  fileData?: {
+    data: string;
+    mimeType: string;
+    name: string;
+  };
+  chatHistory?: { role: 'user' | 'ai'; text: string }[];
 }
