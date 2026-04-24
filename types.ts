@@ -1,5 +1,6 @@
 
 export enum DataType {
+  AUTO = 'Auto-Detect',
   RESUME = 'Resume',
   INVOICE = 'Invoice',
   LOGS = 'System Logs',
@@ -24,6 +25,13 @@ export interface VerificationCheck {
   sources?: string[];
 }
 
+export interface EditHistoryEntry {
+  field: string;
+  oldValue: string | number | string[];
+  newValue: string | number | string[];
+  timestamp: string;
+}
+
 export interface ProcessResult {
   id: string;
   timestamp: string;
@@ -32,6 +40,7 @@ export interface ProcessResult {
   entities: ExtractedEntity[];
   verificationResults: VerificationCheck[];
   overallConfidence: number;
+  editHistory?: EditHistoryEntry[];
   fileData?: {
     data: string;
     mimeType: string;

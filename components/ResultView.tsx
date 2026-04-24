@@ -1,8 +1,10 @@
 
 import React, { useState, useEffect, useRef } from 'react';
+import * as XLSX from 'xlsx';
 import { ProcessResult, VerificationCheck } from '../types';
 import { chatWithDocument } from '../services/geminiService';
 import { useToast } from './ToastNotification';
+import ThreeDCard from './ThreeDCard';
 import {
   Chart as ChartJS,
   RadialLinearScale,
@@ -12,8 +14,12 @@ import {
   Tooltip,
   Legend,
   RadarController,
+  BarElement,
+  CategoryScale,
+  LinearScale,
+  BarController,
 } from 'chart.js';
-import { Radar } from 'react-chartjs-2';
+import { Radar, Bar } from 'react-chartjs-2';
 
 ChartJS.register(
   RadialLinearScale,
@@ -23,6 +29,10 @@ ChartJS.register(
   Tooltip,
   Legend,
   RadarController,
+  BarElement,
+  CategoryScale,
+  LinearScale,
+  BarController,
 );
 
 interface ResultViewProps {
@@ -62,7 +72,21 @@ const ResultView: React.FC<ResultViewProps> = ({ result, onBack, onUpdate, darkM
 
   const handleSave = () => {
     if (onUpdate) {
-      onUpdate({ ...result, entities: editedEntities, chatHistory });
+      const newHistory = [...(result.editHistory || [])];
+      result.entities.forEach((oldEntity, idx) => {
+        const newEntity = editedEntities[idx];
+        const oldVal = Array.isArray(oldEntity.value) ? oldEntity.value.join(', ') : String(oldEntity.value);
+        const newVal = Array.isArray(newEntity.value) ? newEntity.value.join(', ') : String(newEntity.value);
+        if (oldVal !== newVal) {
+          newHistory.unshift({
+            field: oldEntity.field,
+            oldValue: oldVal,
+            newValue: newVal,
+            timestamp: new Date().toISOString()
+          });
+        }
+      });
+      onUpdate({ ...result, entities: editedEntities, chatHistory, editHistory: newHistory });
     }
     setIsEditing(false);
   };
@@ -70,7 +94,6 @@ const ResultView: React.FC<ResultViewProps> = ({ result, onBack, onUpdate, darkM
   const handleSendChat = async () => {
     if (!chatMessage.trim() || isChatLoading) return;
     
-    // Check if onUpdate is passed, if not, chat persistence fails, but demo still works live
     const newChatHistory = [...chatHistory, { role: 'user' as const, text: chatMessage }];
     setChatHistory(newChatHistory);
     setChatMessage('');
@@ -109,10 +132,10 @@ const ResultView: React.FC<ResultViewProps> = ({ result, onBack, onUpdate, darkM
         getLayerScore('Authenticity'),
         getLayerScore('Completeness'),
       ],
-      backgroundColor: dm ? 'rgba(99, 102, 241, 0.4)' : 'rgba(99, 102, 241, 0.2)',
-      borderColor: 'rgba(99, 102, 241, 1)',
+      backgroundColor: dm ? 'rgba(6, 182, 212, 0.3)' : 'rgba(168, 85, 247, 0.15)',
+      borderColor: dm ? 'rgba(6, 182, 212, 1)' : 'rgba(168, 85, 247, 1)',
       borderWidth: 2,
-      pointBackgroundColor: 'rgba(99, 102, 241, 1)',
+      pointBackgroundColor: '#f472b6',
       pointBorderColor: '#fff',
     }]
   };
@@ -129,6 +152,91 @@ const ResultView: React.FC<ResultViewProps> = ({ result, onBack, onUpdate, darkM
       }
     },
     plugins: { legend: { display: false } }
+  };
+
+  // Performance Graph Data
+  const entityLabels = result.entities.map(e => {
+    const label = e.field.length > 14 ? e.field.slice(0, 12) + '…' : e.field;
+    return label;
+  });
+  const entityConfidences = result.entities.map(e => Math.round(e.confidence * 100));
+
+  const verificationLayers = ['Syntactic', 'Semantic', 'Contextual', 'Authenticity', 'Completeness'];
+  const verificationScores = verificationLayers.map(layer => Math.round(getLayerScore(layer)));
+
+  const allLabels = [...entityLabels, ...verificationLayers];
+  const allScores = [...entityConfidences, ...verificationScores];
+
+  const getBarColor = (score: number) => {
+    if (score >= 90) return 'rgba(16, 185, 129, 0.85)';
+    if (score >= 70) return 'rgba(245, 158, 11, 0.85)';
+    return 'rgba(244, 63, 94, 0.85)';
+  };
+
+  const getBarBorder = (score: number) => {
+    if (score >= 90) return 'rgba(16, 185, 129, 1)';
+    if (score >= 70) return 'rgba(245, 158, 11, 1)';
+    return 'rgba(244, 63, 94, 1)';
+  };
+
+  const performanceData = {
+    labels: allLabels,
+    datasets: [{
+      label: 'Score (%)',
+      data: allScores,
+      backgroundColor: allScores.map(s => getBarColor(s)),
+      borderColor: allScores.map(s => getBarBorder(s)),
+      borderWidth: 1.5,
+      borderRadius: 6,
+      borderSkipped: false as const,
+      barThickness: 18,
+    }]
+  };
+
+  const performanceOptions = {
+    indexAxis: 'y' as const,
+    responsive: true,
+    maintainAspectRatio: false,
+    scales: {
+      x: {
+        beginAtZero: true,
+        max: 100,
+        grid: { color: dm ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)' },
+        ticks: {
+          color: dm ? 'rgba(148,163,184,0.8)' : 'rgba(100,116,139,0.8)',
+          font: { size: 10, weight: 700 as const },
+          callback: (val: any) => `${val}%`,
+        },
+        border: { display: false },
+      },
+      y: {
+        grid: { display: false },
+        ticks: {
+          color: dm ? 'rgba(148,163,184,1)' : 'rgba(100,116,139,1)',
+          font: { size: 10, weight: 700 as const },
+          padding: 8,
+        },
+        border: { display: false },
+      },
+    },
+    plugins: {
+      legend: { display: false },
+      tooltip: {
+        backgroundColor: dm ? 'rgba(15,23,42,0.95)' : 'rgba(255,255,255,0.95)',
+        titleColor: dm ? '#e2e8f0' : '#1e293b',
+        bodyColor: dm ? '#94a3b8' : '#64748b',
+        borderColor: dm ? 'rgba(51,65,85,0.5)' : 'rgba(226,232,240,1)',
+        borderWidth: 1,
+        cornerRadius: 12,
+        padding: 12,
+        titleFont: { size: 12, weight: 800 as const },
+        bodyFont: { size: 11 },
+        displayColors: false,
+        callbacks: {
+          label: (ctx: any) => `Score: ${ctx.raw}%`,
+        },
+      },
+    },
   };
 
   const downloadFile = (content: string, fileName: string, contentType: string) => {
@@ -154,39 +262,58 @@ const ResultView: React.FC<ResultViewProps> = ({ result, onBack, onUpdate, darkM
   };
 
   const exportExcel = () => {
-    // Basic XML Spreadsheet 2003 format for Excel without external libs
-    let xml = `<?xml version="1.0" encoding="UTF-8"?>
-    <?mso-application progid="Excel.Sheet"?>
-    <Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
-      <Worksheet ss:Name="Extraction Results">
-        <Table>
-          <Row>
-            <Cell><Data ss:Type="String">Section</Data></Cell>
-            <Cell><Data ss:Type="String">Field</Data></Cell>
-            <Cell><Data ss:Type="String">Value</Data></Cell>
-            <Cell><Data ss:Type="String">Confidence/Status</Data></Cell>
-          </Row>`;
-    
-    result.entities.forEach(e => {
-      xml += `<Row>
-        <Cell><Data ss:Type="String">ENTITY</Data></Cell>
-        <Cell><Data ss:Type="String">${e.field}</Data></Cell>
-        <Cell><Data ss:Type="String">${String(e.value).replace(/[<>&'"]/g, '')}</Data></Cell>
-        <Cell><Data ss:Type="String">${(e.confidence * 100).toFixed(1)}%</Data></Cell>
-      </Row>`;
-    });
+    const entityRows = result.entities.map(e => ({
+      Section: 'ENTITY',
+      Field: e.field,
+      Value: Array.isArray(e.value) ? e.value.join('; ') : String(e.value),
+      'Confidence/Status': `${(e.confidence * 100).toFixed(1)}%`
+    }));
+    const verRows = result.verificationResults.map(v => ({
+      Section: 'VERIFICATION',
+      Field: v.type,
+      Value: v.status.toUpperCase(),
+      'Confidence/Status': v.message
+    }));
+    const ws = XLSX.utils.json_to_sheet([...entityRows, ...verRows]);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Extraction Results');
+    XLSX.writeFile(wb, `extraction_${result.id}.xlsx`);
+    setShowExportMenu(false);
+  };
 
-    result.verificationResults.forEach(v => {
-      xml += `<Row>
-        <Cell><Data ss:Type="String">VERIFICATION</Data></Cell>
-        <Cell><Data ss:Type="String">${v.type}</Data></Cell>
-        <Cell><Data ss:Type="String">${String(v.status).toUpperCase()}</Data></Cell>
-        <Cell><Data ss:Type="String">${v.message.replace(/[<>&'"]/g, '')}</Data></Cell>
-      </Row>`;
-    });
-
-    xml += `</Table></Worksheet></Workbook>`;
-    downloadFile(xml, `extraction_${result.id}.xls`, 'application/vnd.ms-excel');
+  const exportPDF = () => {
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) return;
+    const statusColor = (s: string) => s === 'passed' ? '#10b981' : s === 'warning' ? '#f59e0b' : '#f43f5e';
+    printWindow.document.write(`
+      <html><head><title>Audit Report - ${result.id}</title>
+      <style>
+        body { font-family: 'Segoe UI', Arial, sans-serif; padding: 40px; color: #1e293b; }
+        h1 { color: #4f46e5; margin-bottom: 4px; }
+        .meta { color: #64748b; font-size: 13px; margin-bottom: 24px; }
+        table { width: 100%; border-collapse: collapse; margin-bottom: 24px; }
+        th { background: #f1f5f9; text-align: left; padding: 10px 12px; font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: #64748b; border-bottom: 2px solid #e2e8f0; }
+        td { padding: 10px 12px; border-bottom: 1px solid #f1f5f9; font-size: 13px; }
+        .badge { display: inline-block; padding: 2px 10px; border-radius: 12px; font-size: 11px; font-weight: 700; color: white; }
+        .confidence { font-weight: 700; }
+        h2 { color: #334155; margin-top: 32px; font-size: 16px; border-bottom: 2px solid #e2e8f0; padding-bottom: 6px; }
+        .footer { margin-top: 40px; text-align: center; color: #94a3b8; font-size: 11px; }
+      </style></head><body>
+      <h1>IntelliExtract Audit Report</h1>
+      <div class="meta">ID: #${result.id} &bull; Type: ${result.dataType} &bull; Generated: ${new Date().toLocaleString()} &bull; Confidence: ${(result.overallConfidence * 100).toFixed(1)}%</div>
+      <h2>Extracted Entities</h2>
+      <table><tr><th>Field</th><th>Value</th><th>Confidence</th></tr>
+      ${result.entities.map(e => `<tr><td><strong>${e.field}</strong></td><td>${Array.isArray(e.value) ? e.value.join(', ') : e.value}</td><td class="confidence" style="color:${e.confidence > 0.9 ? '#10b981' : e.confidence > 0.7 ? '#f59e0b' : '#f43f5e'}">${(e.confidence * 100).toFixed(1)}%</td></tr>`).join('')}
+      </table>
+      <h2>Verification Results</h2>
+      <table><tr><th>Type</th><th>Method</th><th>Status</th><th>Message</th></tr>
+      ${result.verificationResults.map(v => `<tr><td>${v.type}</td><td>${v.method}</td><td><span class="badge" style="background:${statusColor(v.status)}">${v.status.toUpperCase()}</span></td><td>${v.message}</td></tr>`).join('')}
+      </table>
+      <div class="footer">IntelliExtract & Verify Platform &bull; Powered by Gemini AI</div>
+      </body></html>
+    `);
+    printWindow.document.close();
+    printWindow.print();
     setShowExportMenu(false);
   };
 
@@ -213,278 +340,358 @@ const ResultView: React.FC<ResultViewProps> = ({ result, onBack, onUpdate, darkM
       case 'NLP-based': 
         return { style: dm ? 'bg-purple-900/30 text-purple-400 border-purple-800/50' : 'bg-purple-50 text-purple-600 border-purple-100', label: 'Semantic LLM', icon: 'fa-language' };
       case 'ML-assisted': 
-        return { style: dm ? 'bg-indigo-900/30 text-indigo-400 border-indigo-800/50' : 'bg-indigo-50 text-indigo-600 border-indigo-100', label: 'Neural Web', icon: 'fa-brain-circuit' };
+        return { style: dm ? 'bg-cyan-900/30 text-cyan-400 border-cyan-800/50' : 'bg-cyan-50 text-cyan-600 border-cyan-100', label: 'Neural Web', icon: 'fa-brain-circuit' };
       default: 
         return { style: dm ? 'bg-slate-800 text-slate-400 border-slate-700' : 'bg-slate-50 text-slate-500 border-slate-100', label: 'Check', icon: 'fa-check' };
     }
   };
 
   return (
-    <div className="space-y-6 animate-fadeIn pb-12">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-8 animate-fadeIn pb-20 relative z-10">
+      <div className="flex flex-wrap items-center justify-between gap-6">
         <button 
           onClick={onBack}
-          className={`flex items-center gap-2 group font-bold transition-colors ${dm ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-800'}`}
+          className={`flex items-center gap-3 group font-black transition-all ${dm ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-slate-900'}`}
         >
-          <i className="fas fa-arrow-left group-hover:-translate-x-1 transition-transform"></i>
-          Back to Dashboard
+          <div className="w-10 h-10 rounded-full bg-white/10 backdrop-blur-md flex items-center justify-center group-hover:scale-110 transition-transform shadow-lg">
+            <i className="fas fa-arrow-left group-hover:-translate-x-1 transition-transform"></i>
+          </div>
+          Dashboard
         </button>
-        <div className="flex gap-2 relative">
+        <div className="flex gap-4 relative">
           {isEditing ? (
             <>
               <button 
                 onClick={() => { setIsEditing(false); setEditedEntities(result.entities); }} 
-                className={`flex items-center gap-2 border px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition-colors ${dm ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'}`}
+                className={`flex items-center gap-2 border px-6 py-3 rounded-xl text-sm font-bold shadow-xl transition-all ${dm ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700' : 'bg-white border-slate-100 text-slate-700 hover:bg-slate-50'}`}
               >
                 Cancel
               </button>
               <button 
                 onClick={handleSave} 
-                className="flex items-center gap-2 bg-indigo-600 border border-indigo-600 px-4 py-2 rounded-lg text-sm font-bold text-white hover:bg-indigo-700 shadow-sm transition-colors"
+                className="flex items-center gap-2 bg-gradient-to-r from-cyan-500 via-purple-500 to-pink-500 border border-transparent px-6 py-3 rounded-xl text-sm font-bold text-white hover:from-cyan-600 hover:via-purple-600 hover:to-pink-600 shadow-xl shadow-purple-200 transition-all active:scale-95"
               >
-                <i className="fas fa-save text-white"></i>
-                Save
+                <i className="fas fa-save"></i>
+                Save Changes
               </button>
             </>
           ) : (
             <button 
               onClick={() => setIsEditing(true)} 
-              className={`flex items-center gap-2 border px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition-colors ${dm ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'}`}
+              className={`flex items-center gap-2 border px-6 py-3 rounded-xl text-sm font-bold shadow-xl transition-all ${dm ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700' : 'bg-white border-slate-100 text-slate-700 hover:bg-slate-50'}`}
             >
-              <i className="fas fa-edit text-indigo-600"></i>
-              Edit
+              <i className="fas fa-edit text-purple-500"></i>
+              Edit Record
             </button>
           )}
 
           <button 
             onClick={() => setShowExportMenu(!showExportMenu)}
-            className={`flex items-center gap-2 border px-4 py-2 rounded-lg text-sm font-bold shadow-sm transition-colors ${dm ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'}`}
+            className={`flex items-center gap-2 border px-6 py-3 rounded-xl text-sm font-bold shadow-xl transition-all ${dm ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700' : 'bg-white border-slate-100 text-slate-700 hover:bg-slate-50'}`}
           >
-            <i className="fas fa-download text-indigo-600"></i>
-            Export Data
+            <i className="fas fa-download text-purple-500"></i>
+            Export Intelligence
             <i className={`fas fa-chevron-down text-[10px] transition-transform ${showExportMenu ? 'rotate-180' : ''}`}></i>
           </button>
 
           {showExportMenu && (
-            <div className={`absolute right-0 top-full mt-2 w-56 border rounded-xl shadow-xl z-50 py-2 animate-fadeIn ${dm ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
-              <button onClick={copyToClipboard} className={`w-full text-left px-4 py-2 text-sm flex items-center gap-3 font-bold ${dm ? 'text-slate-300 hover:bg-slate-700 hover:text-indigo-400' : 'text-slate-700 hover:bg-slate-50 hover:text-indigo-600'}`}>
-                <i className="fas fa-copy w-4 text-center"></i>
-                Copy JSON
+            <div className={`absolute right-0 top-full mt-4 w-64 border rounded-2xl shadow-2xl z-50 py-3 animate-fadeIn glass-panel ${dm ? 'border-slate-700/50' : 'border-white/50'}`}>
+              <button onClick={copyToClipboard} className={`w-full text-left px-5 py-3 text-sm flex items-center gap-3 font-bold transition-colors ${dm ? 'text-slate-300 hover:bg-slate-700' : 'text-slate-700 hover:bg-slate-50'}`}>
+                <i className="fas fa-copy w-5 text-cyan-500"></i>
+                Copy JSON Payload
               </button>
-              <div className={`my-1 border-t ${dm ? 'border-slate-700' : 'border-slate-100'}`}></div>
-              <button onClick={exportJSON} className={`w-full text-left px-4 py-2 text-sm flex items-center gap-3 font-bold ${dm ? 'text-slate-300 hover:bg-indigo-900/30 hover:text-indigo-400' : 'text-slate-700 hover:bg-indigo-50 hover:text-indigo-600'}`}>
-                <i className="fas fa-file-code w-4 text-center"></i>
-                Download JSON
+              <div className={`my-2 border-t ${dm ? 'border-slate-700' : 'border-slate-100'}`}></div>
+              <button onClick={exportJSON} className={`w-full text-left px-5 py-2.5 text-sm flex items-center gap-3 font-bold transition-colors ${dm ? 'text-slate-300 hover:bg-slate-700' : 'text-slate-700 hover:bg-slate-50'}`}>
+                <i className="fas fa-file-code w-5 text-purple-500"></i>
+                JSON Format
               </button>
-              <button onClick={exportExcel} className={`w-full text-left px-4 py-2 text-sm flex items-center gap-3 font-bold ${dm ? 'text-slate-300 hover:bg-emerald-900/30 hover:text-emerald-400' : 'text-slate-700 hover:bg-emerald-50 hover:text-emerald-600'}`}>
-                <i className="fas fa-file-excel w-4 text-center"></i>
-                Download Excel (.xls)
+              <button onClick={exportExcel} className={`w-full text-left px-5 py-2.5 text-sm flex items-center gap-3 font-bold transition-colors ${dm ? 'text-slate-300 hover:bg-slate-700' : 'text-slate-700 hover:bg-slate-50'}`}>
+                <i className="fas fa-file-excel w-5 text-emerald-500"></i>
+                Excel Spreadsheet
               </button>
-              <button onClick={exportCSV} className={`w-full text-left px-4 py-2 text-sm flex items-center gap-3 font-bold ${dm ? 'text-slate-300 hover:bg-indigo-900/30 hover:text-indigo-400' : 'text-slate-700 hover:bg-indigo-50 hover:text-indigo-600'}`}>
-                <i className="fas fa-file-csv w-4 text-center"></i>
-                Download CSV
+              <button onClick={exportCSV} className={`w-full text-left px-5 py-2.5 text-sm flex items-center gap-3 font-bold transition-colors ${dm ? 'text-slate-300 hover:bg-slate-700' : 'text-slate-700 hover:bg-slate-50'}`}>
+                <i className="fas fa-file-csv w-5 text-pink-500"></i>
+                CSV Data
+              </button>
+              <div className={`my-2 border-t ${dm ? 'border-slate-700' : 'border-slate-100'}`}></div>
+              <button onClick={exportPDF} className={`w-full text-left px-5 py-3 text-sm flex items-center gap-3 font-bold transition-colors ${dm ? 'text-slate-300 hover:bg-rose-900/20 text-rose-400' : 'text-slate-700 hover:bg-rose-50 hover:text-rose-600'}`}>
+                <i className="fas fa-file-pdf w-5"></i>
+                Generate PDF Audit
               </button>
             </div>
           )}
         </div>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
-        {/* LEFT COLUMN: Viewer & Meta (Span 4) */}
-        <div className="xl:col-span-4 space-y-6 flex flex-col">
-          {result.fileData ? (
-            <div className={`p-4 rounded-2xl border shadow-sm flex-1 max-h-[500px] overflow-hidden flex flex-col ${dm ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
-              <h3 className={`font-bold mb-4 flex items-center gap-2 text-sm uppercase tracking-widest ${dm ? 'text-slate-300' : 'text-slate-600'}`}>
-                <i className="fas fa-eye text-indigo-500"></i>
-                Original Document
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-8">
+        {/* LEFT COLUMN: Viewer & Meta */}
+        <div className="xl:col-span-4 space-y-8 flex flex-col">
+          <ThreeDCard className="flex-1">
+            <div className={`p-8 rounded-3xl border shadow-2xl flex flex-col h-full glass-panel ${dm ? 'border-slate-700/50' : 'border-white/50'}`}>
+              <h3 className={`font-black mb-6 flex items-center gap-3 text-xs uppercase tracking-[0.2em] ${dm ? 'text-slate-300' : 'text-slate-500'}`}>
+                <div className="w-2 h-2 rounded-full bg-gradient-to-r from-cyan-500 to-purple-500"></div>
+                Source Visual
               </h3>
-              <div className="flex-1 rounded-xl overflow-hidden bg-slate-900 flex items-center justify-center">
-                {result.fileData.mimeType.startsWith('image/') ? (
-                  <img src={`data:${result.fileData.mimeType};base64,${result.fileData.data}`} className="w-full h-full object-contain" alt="source document" />
-                ) : result.fileData.mimeType === 'application/pdf' ? (
-                  <object data={`data:${result.fileData.mimeType};base64,${result.fileData.data}`} type="application/pdf" className="w-full h-full">
-                    <p className="text-white text-xs p-4 text-center">PDF Viewer not supported. Please download to view.</p>
-                  </object>
+              <div className="flex-1 rounded-2xl overflow-hidden bg-slate-950 flex items-center justify-center border border-slate-800 shadow-inner min-h-[400px]">
+                {result.fileData ? (
+                  result.fileData.mimeType.startsWith('image/') ? (
+                    <img src={`data:${result.fileData.mimeType};base64,${result.fileData.data}`} className="w-full h-full object-contain" alt="source" />
+                  ) : (
+                    <object data={`data:${result.fileData.mimeType};base64,${result.fileData.data}`} type="application/pdf" className="w-full h-full">
+                      <div className="text-slate-500 text-xs p-8 text-center italic">Document preview active</div>
+                    </object>
+                  )
                 ) : (
-                  <i className="fas fa-file-alt text-6xl text-slate-700"></i>
+                  <div className="p-6 w-full h-full overflow-auto">
+                    <pre className="text-[11px] font-mono whitespace-pre-wrap leading-relaxed text-purple-400/80">
+                      {result.rawText}
+                    </pre>
+                  </div>
                 )}
               </div>
             </div>
-          ) : (
-            <div className={`p-6 rounded-2xl border shadow-sm overflow-hidden flex-1 max-h-[500px] flex flex-col ${dm ? 'bg-slate-800 border-slate-700' : 'bg-slate-900 border-slate-800 text-slate-300'}`}>
-              <h3 className="font-bold text-white mb-4 text-xs uppercase tracking-widest flex items-center gap-2 opacity-60">
-                <i className="fas fa-terminal text-[10px]"></i>
-                Source Text
+          </ThreeDCard>
+
+          <ThreeDCard>
+            <div className={`p-8 rounded-3xl border shadow-2xl glass-panel ${dm ? 'border-slate-700/50' : 'border-white/50'}`}>
+              <h3 className={`text-xs font-black mb-6 flex items-center gap-3 uppercase tracking-[0.2em] ${dm ? 'text-slate-300' : 'text-slate-500'}`}>
+                <div className="w-2 h-2 rounded-full bg-purple-500"></div>
+                Integrity Map
               </h3>
-              <div className="bg-slate-800/50 p-4 rounded-xl border border-slate-700/50 flex-1 overflow-auto">
-                <pre className="text-[10px] font-mono whitespace-pre-wrap leading-relaxed opacity-90 text-indigo-300">
-                  {result.rawText}
-                </pre>
+              <div className="h-56 flex items-center justify-center">
+                <Radar data={radarData} options={radarOptions} />
               </div>
             </div>
-          )}
+          </ThreeDCard>
 
-          <div className={`p-6 rounded-2xl border shadow-sm ${dm ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
-            <h3 className={`text-sm font-bold mb-4 flex items-center gap-2 ${dm ? 'text-white' : 'text-slate-800'}`}>
-              <i className="fas fa-chart-line text-indigo-500"></i>
-              Verification Signature
-            </h3>
-            <div className="h-48 flex items-center justify-center">
-              <Radar data={radarData} options={radarOptions} />
+          <ThreeDCard>
+            <div className={`p-8 rounded-3xl border shadow-2xl glass-panel ${dm ? 'border-slate-700/50' : 'border-white/50'}`}>
+              <h3 className={`text-xs font-black mb-6 flex items-center gap-3 uppercase tracking-[0.2em] ${dm ? 'text-slate-300' : 'text-slate-500'}`}>
+                <div className="w-2 h-2 rounded-full bg-gradient-to-r from-emerald-500 to-cyan-500"></div>
+                Performance Graph
+              </h3>
+              <div className="flex items-center gap-4 mb-4 flex-wrap">
+                <div className="flex items-center gap-1.5">
+                  <div className="w-3 h-3 rounded-sm bg-emerald-500/80"></div>
+                  <span className={`text-[9px] font-bold uppercase tracking-wider ${dm ? 'text-slate-500' : 'text-slate-400'}`}>≥90%</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="w-3 h-3 rounded-sm bg-amber-500/80"></div>
+                  <span className={`text-[9px] font-bold uppercase tracking-wider ${dm ? 'text-slate-500' : 'text-slate-400'}`}>70-89%</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="w-3 h-3 rounded-sm bg-rose-500/80"></div>
+                  <span className={`text-[9px] font-bold uppercase tracking-wider ${dm ? 'text-slate-500' : 'text-slate-400'}`}>&lt;70%</span>
+                </div>
+              </div>
+              <div style={{ height: `${Math.max(200, allLabels.length * 32)}px` }}>
+                <Bar data={performanceData} options={performanceOptions} />
+              </div>
+              <div className={`mt-4 pt-4 border-t flex items-center justify-between ${dm ? 'border-slate-700/50' : 'border-slate-200/50'}`}>
+                <div className="flex items-center gap-2">
+                  <i className={`fas fa-chart-simple text-xs ${dm ? 'text-cyan-400' : 'text-purple-500'}`}></i>
+                  <span className={`text-[10px] font-bold uppercase tracking-widest ${dm ? 'text-slate-500' : 'text-slate-400'}`}>Overall</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className={`text-lg font-black ${result.overallConfidence >= 0.9 ? 'text-emerald-500' : result.overallConfidence >= 0.7 ? 'text-amber-500' : 'text-rose-500'}`}>
+                    {(result.overallConfidence * 100).toFixed(1)}%
+                  </div>
+                  <div className={`w-20 h-2 rounded-full overflow-hidden ${dm ? 'bg-slate-800' : 'bg-slate-100'}`}>
+                    <div
+                      className={`h-full rounded-full transition-all duration-1000 ease-out ${
+                        result.overallConfidence >= 0.9 ? 'bg-gradient-to-r from-emerald-500 to-cyan-400' :
+                        result.overallConfidence >= 0.7 ? 'bg-gradient-to-r from-amber-500 to-orange-400' :
+                        'bg-gradient-to-r from-rose-500 to-pink-400'
+                      }`}
+                      style={{ width: `${result.overallConfidence * 100}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
             </div>
-          </div>
+          </ThreeDCard>
         </div>
 
-        {/* MIDDLE COLUMN: Data & AI Chat (Span 8) */}
-        <div className="xl:col-span-8 space-y-6">
-          <div className={`rounded-2xl border shadow-sm overflow-hidden ${dm ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
-            <div className={`px-6 py-4 flex justify-between items-center border-b ${dm ? 'border-slate-700 bg-slate-800' : 'border-slate-100 bg-white'}`}>
-              <div className="flex items-center gap-3">
-                <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-500 flex items-center justify-center">
-                  <i className="fas fa-database text-sm"></i>
-                </div>
-                <h3 className={`font-bold ${dm ? 'text-white' : 'text-slate-800'}`}>Extracted Schema</h3>
-              </div>
-              <span className={`text-[10px] px-3 py-1 rounded-full font-black uppercase tracking-widest ${dm ? 'bg-slate-700 text-slate-400' : 'bg-slate-100 text-slate-500'}`}>
-                {result.entities.length} Keys
-              </span>
-            </div>
-            <div className={`grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x ${dm ? 'divide-slate-700' : 'divide-slate-100'}`}>
-              {(isEditing ? editedEntities : result.entities).map((entity, idx) => (
-                <div key={idx} className={`px-4 py-3 border-b transition-colors ${dm ? 'border-slate-700 hover:bg-slate-700/30' : 'border-slate-100 hover:bg-slate-50/50'}`}>
-                  <div className="flex justify-between items-start mb-1">
-                    <p className={`text-[10px] font-black uppercase tracking-widest ${dm ? 'text-slate-400' : 'text-slate-400'}`}>{entity.field}</p>
-                    <span className={`text-[10px] font-bold ${entity.confidence > 0.9 ? 'text-emerald-500' : entity.confidence > 0.7 ? 'text-amber-500' : 'text-rose-500'}`}>
-                      {(entity.confidence * 100).toFixed(0)}%
-                    </span>
-                  </div>
-                  {isEditing ? (
-                    <input 
-                      type="text" 
-                      value={Array.isArray(entity.value) ? entity.value.join(', ') : entity.value} 
-                      onChange={(e) => handleEntityChange(idx, e.target.value)}
-                      className={`w-full text-sm font-bold leading-tight border rounded px-2 py-1 outline-none focus:ring-2 shadow-inner ${dm ? 'bg-slate-900 border-slate-600 text-white focus:ring-indigo-500/50' : 'bg-white border-indigo-200 text-slate-800 focus:ring-indigo-500/50'}`}
-                    />
-                  ) : (
-                    <p className={`font-bold text-sm leading-tight ${dm ? 'text-white' : 'text-slate-800'}`}>
-                      {Array.isArray(entity.value) ? entity.value.join(', ') : entity.value}
-                    </p>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Verification Engine */}
-            <div className={`rounded-2xl border shadow-sm overflow-hidden flex flex-col ${dm ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
-              <div className={`px-6 py-5 flex justify-between items-center border-b ${dm ? 'border-slate-700' : 'border-slate-100'}`}>
-                <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-indigo-50 text-indigo-500 flex items-center justify-center">
-                    <i className="fas fa-shield-halved text-sm"></i>
-                  </div>
-                  <h3 className={`font-bold ${dm ? 'text-white' : 'text-slate-800'}`}>Intelligent Verification</h3>
-                </div>
-              </div>
-              <div className="p-6 space-y-6 flex-1 overflow-y-auto max-h-[400px]">
-                {result.verificationResults.map((check) => {
-                  const config = getMethodConfig(check.method);
-                  return (
-                    <div key={check.id} className="relative group pl-8">
-                      <div className={`absolute left-0 top-1 w-5 h-5 rounded-full flex items-center justify-center text-[10px] shadow-sm z-10 ${
-                        check.status === 'passed' ? 'bg-emerald-100 text-emerald-600' : check.status === 'warning' ? 'bg-amber-100 text-amber-600' : 'bg-rose-100 text-rose-600'
-                      }`}>
-                        <i className={`fas ${check.status === 'passed' ? 'fa-check' : check.status === 'warning' ? 'fa-exclamation' : 'fa-xmark'}`}></i>
-                      </div>
-                      <div className={`absolute left-2.5 top-6 bottom-[-24px] w-px ${dm ? 'bg-slate-700 group-last:bg-transparent' : 'bg-slate-200 group-last:bg-transparent'}`}></div>
-                      
-                      <div className="mb-1 flex items-center gap-2">
-                        <span className={`text-xs font-black uppercase tracking-widest ${dm ? 'text-slate-300' : 'text-slate-800'}`}>{check.type}</span>
-                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold border flex items-center gap-1 ${config.style}`}>
-                          <i className={`fas ${config.icon} text-[8px]`}></i>
-                          {config.label}
-                        </span>
-                      </div>
-                      <p className={`text-sm font-semibold mb-2 ${dm ? 'text-slate-400' : 'text-slate-600'}`}>{check.message}</p>
-                      {check.details && (
-                        <div className={`p-3 rounded-lg text-xs leading-relaxed font-mono ${dm ? 'bg-slate-900 text-slate-400 border border-slate-700' : 'bg-slate-50 text-slate-500 border border-slate-100'}`}>
-                          <i className="fas fa-lightbulb text-amber-500 mr-2"></i>
-                          {check.details}
-                          {check.sources && check.sources.length > 0 && (
-                            <div className="mt-2 pt-2 border-t border-slate-200/50 flex gap-2">
-                              {check.sources.map(src => (
-                                <a key={src} href={src} target="_blank" rel="noreferrer" className="text-indigo-500 hover:text-indigo-400 underline decoration-indigo-200 inline-flex items-center gap-1">
-                                  Source <i className="fas fa-external-link-alt text-[8px]"></i>
-                                </a>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* AI Document Chat */}
-            <div className={`rounded-2xl border shadow-sm overflow-hidden flex flex-col h-[400px] lg:h-auto ${dm ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
-              <div className={`px-6 py-5 flex justify-between items-center border-b ${dm ? 'border-slate-700 bg-slate-900/50' : 'border-slate-100 bg-slate-50/50'}`}>
-                <div className="flex items-center gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-purple-100 text-purple-600 flex items-center justify-center animate-pulse">
-                    <i className="fas fa-wand-magic-sparkles text-sm"></i>
+        {/* MIDDLE COLUMN: Data & AI Chat */}
+        <div className="xl:col-span-8 space-y-8">
+          <ThreeDCard>
+            <div className={`rounded-3xl border shadow-2xl overflow-hidden glass-panel ${dm ? 'border-slate-700/50' : 'border-white/50'}`}>
+              <div className={`px-8 py-6 flex justify-between items-center border-b ${dm ? 'border-slate-700/50 bg-slate-900/30' : 'border-slate-100 bg-slate-50/30'}`}>
+                <div className="flex items-center gap-4">
+                  <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500/20 to-cyan-500/20 text-emerald-500 flex items-center justify-center shadow-lg border border-emerald-500/20">
+                    <i className="fas fa-database text-lg"></i>
                   </div>
                   <div>
-                    <h3 className={`font-bold ${dm ? 'text-white' : 'text-slate-800'}`}>AI Intelligence Assistant</h3>
-                    <p className={`text-[10px] font-black uppercase tracking-widest ${dm ? 'text-slate-500' : 'text-slate-400'}`}>Talk to this document</p>
+                    <h3 className={`font-black text-lg ${dm ? 'text-white' : 'text-slate-800'}`}>Intelligence Schema</h3>
+                    <p className="text-[10px] text-slate-400 uppercase font-bold tracking-widest">Cognitive Extraction Results</p>
                   </div>
                 </div>
               </div>
-
-              <div className={`flex-1 p-4 overflow-y-auto space-y-4 ${dm ? 'bg-slate-800/50' : 'bg-slate-50/50'}`}>
-                {chatHistory.map((msg, i) => (
-                  <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                    <div className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm font-semibold shadow-sm ${
-                      msg.role === 'user' 
-                        ? 'bg-indigo-600 text-white rounded-tr-none' 
-                        : (dm ? 'bg-slate-700 text-slate-200 rounded-tl-none' : 'bg-white border border-slate-200 text-slate-700 rounded-tl-none')
-                    }`}>
-                      {msg.text}
+              <div className={`grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x ${dm ? 'divide-slate-700/50' : 'divide-slate-100'}`}>
+                {(isEditing ? editedEntities : result.entities).map((entity, idx) => (
+                  <div key={idx} className={`px-8 py-5 border-b transition-all ${dm ? 'border-slate-700/50 hover:bg-white/5' : 'border-slate-100 hover:bg-slate-50/50'}`}>
+                    <div className="flex justify-between items-start mb-2">
+                      <p className={`text-[10px] font-black uppercase tracking-widest ${dm ? 'text-slate-400' : 'text-slate-400'}`}>{entity.field}</p>
+                      <div className={`text-[10px] font-black px-2 py-0.5 rounded-full border ${
+                        entity.confidence > 0.9 ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-500' : 
+                        entity.confidence > 0.7 ? 'bg-amber-500/10 border-amber-500/20 text-amber-500' : 
+                        'bg-rose-500/10 border-rose-500/20 text-rose-500'
+                      }`}>
+                        {(entity.confidence * 100).toFixed(0)}% CONF
+                      </div>
                     </div>
+                    {isEditing ? (
+                      <input 
+                        type="text" 
+                        value={Array.isArray(entity.value) ? entity.value.join(', ') : entity.value} 
+                        onChange={(e) => handleEntityChange(idx, e.target.value)}
+                        className={`w-full text-base font-bold bg-transparent outline-none border-b-2 border-purple-500/30 focus:border-purple-500 transition-colors py-1 ${dm ? 'text-white' : 'text-slate-800'}`}
+                      />
+                    ) : (
+                      <p className={`font-bold text-base ${dm ? 'text-cyan-400' : 'text-purple-600'}`}>
+                        {Array.isArray(entity.value) ? entity.value.join(', ') : entity.value}
+                      </p>
+                    )}
                   </div>
                 ))}
-                {isChatLoading && (
-                  <div className="flex justify-start">
-                    <div className={`max-w-[85%] rounded-2xl rounded-tl-none px-4 py-2.5 text-sm font-semibold shadow-sm flex items-center gap-2 ${dm ? 'bg-slate-700 text-slate-200' : 'bg-white border border-slate-200 text-slate-700'}`}>
-                      <i className="fas fa-circle-notch fa-spin text-indigo-500"></i>
-                      Thinking...
-                    </div>
-                  </div>
-                )}
-                <div ref={chatEndRef} />
               </div>
 
-              <div className={`p-4 border-t ${dm ? 'border-slate-700 bg-slate-800' : 'border-slate-100 bg-white'}`}>
-                <div className="relative">
-                  <input 
-                    type="text" 
-                    value={chatMessage}
-                    onChange={(e) => setChatMessage(e.target.value)}
-                    onKeyDown={(e) => { if(e.key === 'Enter') handleSendChat() }}
-                    placeholder="Ask a question about this file..."
-                    disabled={isChatLoading}
-                    className={`w-full py-3 pl-4 pr-12 rounded-xl border outline-none text-sm transition-all focus:ring-2 disabled:opacity-50 ${dm ? 'bg-slate-900 border-slate-600 text-white focus:ring-indigo-500/50' : 'bg-slate-50 border-slate-200 text-slate-800 focus:ring-indigo-100 focus:bg-white'}`}
-                  />
-                  <button 
-                    onClick={handleSendChat}
-                    disabled={!chatMessage.trim() || isChatLoading}
-                    className={`absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center transition-all ${!chatMessage.trim() || isChatLoading ? 'text-slate-400' : 'bg-indigo-600 text-white hover:bg-indigo-700 hover:shadow-lg shadow-indigo-200'}`}
-                  >
-                    <i className="fas fa-paper-plane text-xs"></i>
-                  </button>
+              {result.editHistory && result.editHistory.length > 0 && (
+                <div className={`border-t px-8 py-6 ${dm ? 'border-slate-700/50 bg-slate-900/50' : 'border-slate-100 bg-slate-50/50'}`}>
+                  <h4 className="text-[10px] font-black uppercase tracking-[0.2em] mb-4 text-slate-400 flex items-center gap-2">
+                    <i className="fas fa-history text-purple-400"></i> Audit Trail
+                  </h4>
+                  <div className="space-y-3">
+                    {result.editHistory.map((edit, idx) => (
+                      <div key={idx} className={`p-4 rounded-2xl border glass-panel flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm transition-all hover:scale-[1.01] ${dm ? 'border-slate-700/50' : 'border-white/50'}`}>
+                        <div className="flex flex-col">
+                          <span className="font-black text-[10px] uppercase text-purple-500 mb-1">{edit.field}</span>
+                          <div className="flex items-center gap-3 font-mono text-xs">
+                            <span className="text-rose-500/70 line-through opacity-50">{String(edit.oldValue)}</span>
+                            <i className="fas fa-long-arrow-right text-slate-400"></i>
+                            <span className="text-emerald-500 font-bold">{String(edit.newValue)}</span>
+                          </div>
+                        </div>
+                        <span className="text-[10px] font-black text-slate-500 bg-slate-500/5 px-3 py-1 rounded-full">
+                          {new Date(edit.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </ThreeDCard>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            <ThreeDCard>
+              <div className={`rounded-3xl border shadow-2xl flex flex-col h-full glass-panel ${dm ? 'border-slate-700/50' : 'border-white/50'}`}>
+                <div className={`px-8 py-6 flex justify-between items-center border-b ${dm ? 'border-slate-700/50' : 'border-slate-100'}`}>
+                  <div className="flex items-center gap-4">
+                    <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-purple-500/20 to-pink-500/20 text-purple-500 flex items-center justify-center border border-purple-500/20 shadow-lg shadow-purple-500/5">
+                      <i className="fas fa-shield-halved text-lg"></i>
+                    </div>
+                    <h3 className={`font-black text-lg ${dm ? 'text-white' : 'text-slate-800'}`}>Verification</h3>
+                  </div>
+                </div>
+                <div className="p-8 space-y-8 flex-1 overflow-y-auto max-h-[500px]">
+                  {result.verificationResults.map((check) => {
+                    const config = getMethodConfig(check.method);
+                    return (
+                      <div key={check.id} className="relative pl-10 group">
+                        <div className={`absolute left-0 top-1 w-7 h-7 rounded-full flex items-center justify-center text-xs shadow-xl z-10 transition-transform group-hover:scale-110 ${
+                          check.status === 'passed' ? 'bg-emerald-500 text-white shadow-emerald-500/20' : 
+                          check.status === 'warning' ? 'bg-amber-500 text-white shadow-amber-500/20' : 
+                          'bg-rose-500 text-white shadow-rose-500/20'
+                        }`}>
+                          <i className={`fas ${check.status === 'passed' ? 'fa-check' : check.status === 'warning' ? 'fa-exclamation' : 'fa-x'}`}></i>
+                        </div>
+                        <div className={`absolute left-[13px] top-8 bottom-[-32px] w-0.5 ${dm ? 'bg-slate-800' : 'bg-slate-100'} group-last:hidden`}></div>
+                        
+                        <div className="mb-2 flex items-center gap-3">
+                          <span className={`text-[10px] font-black uppercase tracking-widest ${dm ? 'text-white' : 'text-slate-900'}`}>{check.type}</span>
+                          <span className={`text-[9px] px-2 py-0.5 rounded-full font-black uppercase border glass-panel transition-colors ${config.style}`}>
+                            {config.label}
+                          </span>
+                        </div>
+                        <p className={`text-sm font-semibold leading-relaxed mb-3 ${dm ? 'text-slate-400' : 'text-slate-600'}`}>{check.message}</p>
+                        {check.details && (
+                          <div className={`p-4 rounded-2xl text-[11px] font-mono leading-relaxed border glass-panel ${dm ? 'bg-slate-950/50 border-slate-700/30 text-cyan-300' : 'bg-purple-500/5 border-purple-500/10 text-purple-700'}`}>
+                            <i className="fas fa-microchip text-purple-500 mr-2 opacity-50"></i>
+                            {check.details}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
-            </div>
+            </ThreeDCard>
+
+            <ThreeDCard>
+              <div className={`rounded-3xl border shadow-2xl flex flex-col h-full glass-panel ${dm ? 'border-slate-700/50' : 'border-white/50'}`}>
+                <div className={`px-8 py-6 flex justify-between items-center border-b ${dm ? 'border-slate-700/50 bg-slate-900/30' : 'border-slate-100 bg-slate-50/30'}`}>
+                  <div className="flex items-center gap-4">
+                    <div className="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-500 flex items-center justify-center border border-purple-500/20 shadow-lg shadow-purple-500/5">
+                      <i className="fas fa-wand-magic-sparkles text-lg"></i>
+                    </div>
+                    <div>
+                      <h3 className={`font-black text-lg ${dm ? 'text-white' : 'text-slate-800'}`}>AI Assistant</h3>
+                      <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest">Cognitive Dialogue</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex-1 p-6 overflow-y-auto space-y-6 min-h-[400px]">
+                  {chatHistory.map((msg, i) => (
+                    <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                      <div className={`max-w-[85%] rounded-2xl px-5 py-3 text-sm font-bold shadow-2xl transition-all hover:scale-[1.02] ${
+                        msg.role === 'user' 
+                          ? 'bg-gradient-to-br from-cyan-500 via-purple-500 to-pink-500 text-white rounded-tr-none' 
+                          : 'glass-panel border-white/10 text-slate-300 rounded-tl-none'
+                      }`}>
+                        {msg.text}
+                      </div>
+                    </div>
+                  ))}
+                  {isChatLoading && (
+                    <div className="flex justify-start">
+                      <div className="glass-panel border-white/10 px-5 py-3 rounded-2xl rounded-tl-none text-xs font-bold text-slate-400 flex items-center gap-3">
+                        <div className="flex gap-1">
+                          <div className="w-1.5 h-1.5 rounded-full bg-purple-500 animate-[bounce_1s_infinite_0ms]"></div>
+                          <div className="w-1.5 h-1.5 rounded-full bg-pink-500 animate-[bounce_1s_infinite_200ms]"></div>
+                          <div className="w-1.5 h-1.5 rounded-full bg-cyan-500 animate-[bounce_1s_infinite_400ms]"></div>
+                        </div>
+                        Synthesizing...
+                      </div>
+                    </div>
+                  )}
+                  <div ref={chatEndRef} />
+                </div>
+
+                <div className={`p-6 border-t ${dm ? 'border-slate-700/50 bg-slate-900/30' : 'border-white bg-slate-50/50'}`}>
+                  <div className="relative group">
+                    <input 
+                      type="text" 
+                      value={chatMessage}
+                      onChange={(e) => setChatMessage(e.target.value)}
+                      onKeyDown={(e) => { if(e.key === 'Enter') handleSendChat() }}
+                      placeholder="Query this document..."
+                      className={`w-full py-4 pl-6 pr-14 rounded-2xl border outline-none text-sm font-bold transition-all focus:ring-4 focus:ring-purple-500/10 shadow-inner ${
+                        dm ? 'bg-slate-950/50 border-slate-700 text-white placeholder:text-slate-600' : 'bg-white border-slate-100 text-slate-800'
+                      }`}
+                    />
+                    <button 
+                      onClick={handleSendChat}
+                      disabled={!chatMessage.trim() || isChatLoading}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 w-10 h-10 rounded-xl bg-gradient-to-r from-purple-500 to-pink-500 text-white flex items-center justify-center transition-all hover:from-purple-600 hover:to-pink-600 shadow-lg shadow-purple-500/50 disabled:opacity-50 active:scale-95"
+                    >
+                      <i className="fas fa-paper-plane text-xs"></i>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </ThreeDCard>
           </div>
         </div>
       </div>

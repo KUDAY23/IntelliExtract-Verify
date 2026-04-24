@@ -1,6 +1,8 @@
 
 import React, { useState } from 'react';
+import * as XLSX from 'xlsx';
 import { ProcessResult, DataType } from '../types';
+import ThreeDCard from './ThreeDCard';
 import {
   Chart as ChartJS,
   ArcElement,
@@ -41,10 +43,11 @@ interface DashboardProps {
   onNew: () => void;
   onDelete?: (id: string) => void;
   onClearAll?: () => void;
+  onCompare?: (docs: ProcessResult[]) => void;
   darkMode?: boolean;
 }
 
-const Dashboard: React.FC<DashboardProps> = ({ history, onSelect, onNew, onDelete, onClearAll, darkMode: dm = false }) => {
+const Dashboard: React.FC<DashboardProps> = ({ history, onSelect, onNew, onDelete, onClearAll, onCompare, darkMode: dm = false }) => {
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<string>('all');
@@ -72,20 +75,55 @@ const Dashboard: React.FC<DashboardProps> = ({ history, onSelect, onNew, onDelet
     setSelectedIds([]); // clear selection
   };
 
-  const exportAllCSV = () => {
+  const getWideRows = () => {
     const dataToExport = history.filter(h => selectedIds.length > 0 ? selectedIds.includes(h.id) : true);
-    if (dataToExport.length === 0) return;
-    let csvContent = "PROCESS_ID,SECTION,FIELD/TYPE,VALUE/STATUS,CONFIDENCE/MESSAGE\n";
-    dataToExport.forEach(result => {
+    if (dataToExport.length === 0) return { rows: [], fields: [] };
+
+    // Collect all unique entity field names across documents
+    const fieldSet = new Set<string>();
+    dataToExport.forEach(r => r.entities.forEach(e => fieldSet.add(e.field)));
+    const fields = Array.from(fieldSet);
+
+    const rows = dataToExport.map(result => {
+      const row: Record<string, string> = {
+        'Process ID': result.id,
+        'Data Type': result.dataType,
+        'Timestamp': new Date(result.timestamp).toLocaleString(),
+        'Overall Confidence': `${(result.overallConfidence * 100).toFixed(1)}%`,
+        'Verification Status': result.verificationResults.some(v => v.status === 'failed') ? 'Failed'
+          : result.verificationResults.some(v => v.status === 'warning') ? 'Warning' : 'Passed',
+      };
+      fields.forEach(f => { row[f] = ''; });
       result.entities.forEach(e => {
-        const val = Array.isArray(e.value) ? e.value.join('; ') : e.value;
-        csvContent += `"${result.id}",ENTITY,"${e.field}","${String(val).replace(/"/g, '""')}",${(e.confidence * 100).toFixed(1)}%\n`;
+        row[e.field] = Array.isArray(e.value) ? e.value.join('; ') : String(e.value);
       });
-      result.verificationResults.forEach(v => {
-        csvContent += `"${result.id}",VERIFICATION,"${v.type}","${v.status}","${v.message.replace(/"/g, '""')}"\n`;
-      });
+      return row;
     });
-    downloadFile(csvContent, `extractions_${selectedIds.length > 0 ? 'selected' : 'all'}.csv`, 'text/csv');
+    return { rows, fields };
+  };
+
+  const exportAllCSV = () => {
+    const { rows, fields } = getWideRows();
+    if (rows.length === 0) return;
+    const headers = ['Process ID', 'Data Type', 'Timestamp', 'Overall Confidence', 'Verification Status', ...fields];
+    const csvContent = [
+      headers.map(h => `"${h}"`).join(','),
+      ...rows.map(row => headers.map(h => `"${String(row[h] || '').replace(/"/g, '""')}"`).join(','))
+    ].join('\n');
+    const tag = selectedIds.length > 0 ? 'selected' : 'all';
+    downloadFile(csvContent, `extractions_${tag}_${new Date().toISOString().slice(0,10)}.csv`, 'text/csv');
+    setShowExportMenu(false);
+    setSelectedIds([]);
+  };
+
+  const exportAllExcel = () => {
+    const { rows } = getWideRows();
+    if (rows.length === 0) return;
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Extractions');
+    const tag = selectedIds.length > 0 ? 'selected' : 'all';
+    XLSX.writeFile(wb, `extractions_${tag}_${new Date().toISOString().slice(0,10)}.xlsx`);
     setShowExportMenu(false);
     setSelectedIds([]);
   };
@@ -126,7 +164,7 @@ const Dashboard: React.FC<DashboardProps> = ({ history, onSelect, onNew, onDelet
     labels: ['Passed', 'Warnings', 'Failed'],
     datasets: [{
       data: [stats.passed, stats.warning, stats.failed],
-      backgroundColor: ['#10b981', '#f59e0b', '#f43f5e'],
+      backgroundColor: ['#06b6d4', '#fbbf24', '#f472b6'],
       borderWidth: 0,
       hoverOffset: 10
     }]
@@ -142,8 +180,8 @@ const Dashboard: React.FC<DashboardProps> = ({ history, onSelect, onNew, onDelet
     datasets: [{
       label: 'Tasks by Category',
       data: typeDistribution.map(t => t.count),
-      backgroundColor: '#6366f1',
-      borderRadius: 6,
+      backgroundColor: ['#06b6d4', '#a855f7', '#f472b6', '#fbbf24', '#34d399', '#f97316', '#818cf8'],
+      borderRadius: 8,
     }]
   };
 
@@ -152,11 +190,14 @@ const Dashboard: React.FC<DashboardProps> = ({ history, onSelect, onNew, onDelet
     datasets: [{
       label: 'Confidence (%)',
       data: history.slice().reverse().map(h => h.overallConfidence * 100),
-      borderColor: '#8b5cf6',
-      backgroundColor: 'rgba(139, 92, 246, 0.1)',
-      borderWidth: 2,
+      borderColor: '#a855f7',
+      backgroundColor: 'rgba(168, 85, 247, 0.15)',
+      borderWidth: 3,
       fill: true,
-      tension: 0.4
+      tension: 0.4,
+      pointBackgroundColor: '#f472b6',
+      pointBorderColor: '#a855f7',
+      pointHoverBackgroundColor: '#06b6d4',
     }]
   };
 
@@ -174,13 +215,13 @@ const Dashboard: React.FC<DashboardProps> = ({ history, onSelect, onNew, onDelet
       <div className="flex flex-wrap justify-between items-center gap-4">
         <div>
           <h1 className={`text-2xl font-bold ${dm ? 'text-white' : 'text-slate-800'}`}>Processing Dashboard</h1>
-          <p className={`text-sm ${dm ? 'text-slate-400' : 'text-slate-500'}`}>Real-time verification analytics & history</p>
+          <p className="text-sm font-bold bg-gradient-to-r from-cyan-500 via-purple-500 to-pink-500 bg-clip-text text-transparent">Real-time verification analytics & history</p>
         </div>
         <div className="flex gap-3 relative flex-wrap">
           {history.length > 0 && (
             <button 
               onClick={() => setShowClearConfirm(true)}
-              className={`flex items-center gap-2 border px-4 py-2.5 rounded-xl text-sm font-bold transition-colors shadow-sm ${dm ? 'bg-slate-800 border-slate-700 text-rose-400 hover:bg-rose-900/30' : 'bg-white border-slate-200 text-rose-500 hover:bg-rose-50'}`}
+              className={`flex items-center gap-2 border px-4 py-2.5 rounded-xl text-sm font-bold transition-all shadow-sm hover:shadow-lg ${dm ? 'bg-slate-800 border-slate-700 text-rose-400 hover:bg-rose-900/30 hover:shadow-rose-500/10' : 'bg-white/80 border-slate-200 text-rose-500 hover:bg-rose-50 hover:shadow-rose-200/50'}`}
             >
               <i className="fas fa-trash-can"></i>
               Clear All
@@ -190,21 +231,35 @@ const Dashboard: React.FC<DashboardProps> = ({ history, onSelect, onNew, onDelet
           <button 
             onClick={() => setShowExportMenu(!showExportMenu)}
             disabled={history.length === 0}
-            className={`flex items-center gap-2 border px-4 py-2.5 rounded-xl text-sm font-bold transition-colors shadow-sm ${history.length === 0 ? 'opacity-50 cursor-not-allowed' : ''} ${selectedIds.length > 0 ? 'bg-indigo-600 border-indigo-600 text-white shadow-indigo-200' : (dm ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50')}`}
+            className={`flex items-center gap-2 border px-4 py-2.5 rounded-xl text-sm font-bold transition-all shadow-sm hover:shadow-lg ${history.length === 0 ? 'opacity-50 cursor-not-allowed' : ''} ${selectedIds.length > 0 ? 'bg-gradient-to-r from-cyan-500 to-purple-500 border-transparent text-white shadow-purple-200' : (dm ? 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700' : 'bg-white/80 border-slate-200 text-slate-700 hover:bg-slate-50')}`}
           >
-            <i className={`fas fa-download ${selectedIds.length > 0 ? 'text-indigo-200' : 'text-indigo-600'}`}></i>
+            <i className={`fas fa-download ${selectedIds.length > 0 ? 'text-white/80' : 'text-purple-500'}`}></i>
             {selectedIds.length > 0 ? `Export Selected (${selectedIds.length})` : 'Export All'}
             <i className={`fas fa-chevron-down text-[10px] transition-transform ${showExportMenu ? 'rotate-180' : ''}`}></i>
           </button>
 
+          {selectedIds.length === 2 && onCompare && (
+            <button 
+              onClick={() => onCompare(history.filter(h => selectedIds.includes(h.id)))}
+              className="bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-600 hover:to-emerald-600 text-white px-4 py-2.5 rounded-xl transition-all flex items-center gap-2 font-bold shadow-lg shadow-cyan-200 active:scale-95"
+            >
+              <i className="fas fa-arrows-left-right"></i>
+              Compare
+            </button>
+          )}
+
           {showExportMenu && history.length > 0 && (
-            <div className={`absolute right-[120px] top-full mt-2 w-48 border rounded-xl shadow-xl z-50 py-2 animate-fadeIn ${dm ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
-              <button onClick={exportAllJSON} className={`w-full text-left px-4 py-2 text-sm flex items-center gap-3 font-bold ${dm ? 'text-slate-300 hover:bg-indigo-900/30 hover:text-indigo-400' : 'text-slate-700 hover:bg-indigo-50 hover:text-indigo-600'}`}>
-                <i className="fas fa-file-code w-4 text-center"></i>
+            <div className={`absolute right-[120px] top-full mt-2 w-56 border rounded-xl shadow-xl z-50 py-2 animate-fadeIn ${dm ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+              <button onClick={exportAllJSON} className={`w-full text-left px-4 py-2 text-sm flex items-center gap-3 font-bold ${dm ? 'text-slate-300 hover:bg-cyan-900/30 hover:text-cyan-400' : 'text-slate-700 hover:bg-cyan-50 hover:text-cyan-600'}`}>
+                <i className="fas fa-file-code w-4 text-center text-cyan-500"></i>
                 Download JSON
               </button>
-              <button onClick={exportAllCSV} className={`w-full text-left px-4 py-2 text-sm flex items-center gap-3 font-bold ${dm ? 'text-slate-300 hover:bg-indigo-900/30 hover:text-indigo-400' : 'text-slate-700 hover:bg-indigo-50 hover:text-indigo-600'}`}>
-                <i className="fas fa-file-csv w-4 text-center"></i>
+              <button onClick={exportAllExcel} className={`w-full text-left px-4 py-2 text-sm flex items-center gap-3 font-bold ${dm ? 'text-slate-300 hover:bg-emerald-900/30 hover:text-emerald-400' : 'text-slate-700 hover:bg-emerald-50 hover:text-emerald-600'}`}>
+                <i className="fas fa-file-excel w-4 text-center text-emerald-500"></i>
+                Download Excel (.xlsx)
+              </button>
+              <button onClick={exportAllCSV} className={`w-full text-left px-4 py-2 text-sm flex items-center gap-3 font-bold ${dm ? 'text-slate-300 hover:bg-purple-900/30 hover:text-purple-400' : 'text-slate-700 hover:bg-purple-50 hover:text-purple-600'}`}>
+                <i className="fas fa-file-csv w-4 text-center text-purple-500"></i>
                 Download CSV
               </button>
             </div>
@@ -212,7 +267,7 @@ const Dashboard: React.FC<DashboardProps> = ({ history, onSelect, onNew, onDelet
 
           <button 
             onClick={onNew}
-            className={`bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2.5 rounded-xl transition-all flex items-center gap-2 font-bold shadow-lg shadow-indigo-100 active:scale-95`}
+            className={`bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 text-white px-6 py-2.5 rounded-xl transition-all flex items-center gap-2 font-bold shadow-lg shadow-purple-200 active:scale-95`}
           >
             <i className="fas fa-plus"></i>
             New Task
@@ -240,28 +295,32 @@ const Dashboard: React.FC<DashboardProps> = ({ history, onSelect, onNew, onDelet
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 grid grid-cols-1 md:grid-cols-3 gap-4">
           {[
-            { label: 'Total Tasks', value: stats.total, icon: 'fa-file-alt', color: 'bg-indigo-50 text-indigo-600' },
-            { label: 'High Confidence', value: history.filter(h => h.overallConfidence > 0.85).length, icon: 'fa-gauge-high', color: 'bg-emerald-50 text-emerald-600' },
-            { label: 'Need Review', value: stats.failed + stats.warning, icon: 'fa-user-clock', color: 'bg-rose-50 text-rose-600' },
+            { label: 'Total Tasks', value: stats.total, icon: 'fa-file-alt', color: 'bg-gradient-to-br from-cyan-100 to-blue-100 text-cyan-600', shadow: 'shadow-cyan-100' },
+            { label: 'High Confidence', value: history.filter(h => h.overallConfidence > 0.85).length, icon: 'fa-gauge-high', color: 'bg-gradient-to-br from-emerald-100 to-teal-100 text-emerald-600', shadow: 'shadow-emerald-100' },
+            { label: 'Need Review', value: stats.failed + stats.warning, icon: 'fa-user-clock', color: 'bg-gradient-to-br from-pink-100 to-rose-100 text-pink-600', shadow: 'shadow-pink-100' },
           ].map((stat, idx) => (
-            <div key={idx} className={`p-6 rounded-2xl border shadow-sm hover:shadow-md transition-shadow ${dm ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
-              <div className="flex items-center gap-4">
-                <div className={`p-3 rounded-xl ${stat.color}`}>
-                  <i className={`fas ${stat.icon} text-xl`}></i>
-                </div>
-                <div>
-                  <p className={`text-[10px] font-black uppercase tracking-widest ${dm ? 'text-slate-500' : 'text-slate-400'}`}>{stat.label}</p>
-                  <p className={`text-2xl font-black ${dm ? 'text-white' : 'text-slate-800'}`}>{stat.value}</p>
+            <ThreeDCard key={idx}>
+              <div className={`p-6 rounded-2xl border shadow-sm glass-panel transition-all h-full ${dm ? 'border-slate-700/50' : 'border-white/50'}`}>
+                <div className="flex items-center gap-4">
+                  <div className={`p-3 rounded-xl ${stat.color}`}>
+                    <i className={`fas ${stat.icon} text-xl`}></i>
+                  </div>
+                  <div>
+                    <p className={`text-[10px] font-black uppercase tracking-widest ${dm ? 'text-slate-500' : 'text-slate-400'}`}>{stat.label}</p>
+                    <p className={`text-2xl font-black font-outfit ${dm ? 'text-white' : 'text-slate-800'}`}>{stat.value}</p>
+                  </div>
                 </div>
               </div>
-            </div>
+            </ThreeDCard>
           ))}
 
-          <div className="md:col-span-3 grid grid-cols-1 xl:grid-cols-2 gap-4">
-            <div className={`p-6 rounded-2xl border shadow-sm min-h-[300px] ${dm ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
-              <h3 className={`text-sm font-bold mb-4 flex items-center gap-2 ${dm ? 'text-white' : 'text-slate-800'}`}>
-                <i className="fas fa-chart-bar text-indigo-500"></i>
-                Data Volume Distribution
+          <div className="md:col-span-3 grid grid-cols-1 xl:grid-cols-2 gap-6">
+            <div className={`p-6 rounded-2xl border shadow-sm min-h-[300px] glass-panel ${dm ? 'border-slate-700/50' : 'border-white/50'}`}>
+              <h3 className={`text-sm font-black mb-6 flex items-center gap-3 ${dm ? 'text-white' : 'text-slate-800'}`}>
+                <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-cyan-500/20 to-purple-500/20 flex items-center justify-center">
+                  <i className="fas fa-chart-bar text-cyan-500 text-xs"></i>
+                </div>
+                Volume Analytics
               </h3>
               <div className="h-48">
                 <Bar 
@@ -275,10 +334,12 @@ const Dashboard: React.FC<DashboardProps> = ({ history, onSelect, onNew, onDelet
               </div>
             </div>
 
-            <div className={`p-6 rounded-2xl border shadow-sm min-h-[300px] ${dm ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
-              <h3 className={`text-sm font-bold mb-4 flex items-center gap-2 ${dm ? 'text-white' : 'text-slate-800'}`}>
-                <i className="fas fa-chart-line text-indigo-500"></i>
-                Confidence Trend
+            <div className={`p-6 rounded-2xl border shadow-sm min-h-[300px] glass-panel ${dm ? 'border-slate-700/50' : 'border-white/50'}`}>
+              <h3 className={`text-sm font-black mb-6 flex items-center gap-3 ${dm ? 'text-white' : 'text-slate-800'}`}>
+                <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-purple-500/20 to-pink-500/20 flex items-center justify-center">
+                  <i className="fas fa-chart-line text-purple-500 text-xs"></i>
+                </div>
+                Performance Pulse
               </h3>
               <div className="h-48">
                 <Line 
@@ -297,37 +358,46 @@ const Dashboard: React.FC<DashboardProps> = ({ history, onSelect, onNew, onDelet
           </div>
         </div>
 
-        <div className={`p-6 rounded-2xl border shadow-sm flex flex-col items-center justify-center ${dm ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
-          <h3 className={`text-sm font-bold mb-6 self-start flex items-center gap-2 ${dm ? 'text-white' : 'text-slate-800'}`}>
-            <i className="fas fa-chart-pie text-indigo-500"></i>
-            Verification Health
-          </h3>
-          <div className="w-full max-w-[200px] mb-6">
-            <Doughnut 
-              data={statusData} 
-              options={{ cutout: '75%', plugins: { legend: { display: false } } }}
-            />
-          </div>
-          <div className="w-full space-y-3">
-            {[
-              { label: 'Passed', val: stats.passed, color: 'bg-emerald-500' },
-              { label: 'Warning', val: stats.warning, color: 'bg-amber-500' },
-              { label: 'Failed', val: stats.failed, color: 'bg-rose-500' }
-            ].map(item => (
-              <div key={item.label} className="flex justify-between items-center text-xs">
-                <div className="flex items-center gap-2">
-                  <div className={`w-2 h-2 rounded-full ${item.color}`}></div>
-                  <span className={`font-bold uppercase tracking-tight ${dm ? 'text-slate-400' : 'text-slate-600'}`}>{item.label}</span>
-                </div>
-                <span className={`font-mono font-bold ${dm ? 'text-slate-500' : 'text-slate-400'}`}>{item.val} items</span>
+        <ThreeDCard className="w-full">
+          <div className={`p-8 rounded-2xl border shadow-sm flex flex-col items-center justify-center h-full glass-panel ${dm ? 'border-slate-700/50' : 'border-white/50'}`}>
+            <h3 className={`text-sm font-black mb-8 self-start flex items-center gap-3 ${dm ? 'text-white' : 'text-slate-800'}`}>
+              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-emerald-500/20 to-cyan-500/20 flex items-center justify-center">
+                <i className="fas fa-chart-pie text-emerald-500 text-xs"></i>
               </div>
-            ))}
+              Eco-Health
+            </h3>
+            <div className="w-full max-w-[180px] mb-8 relative">
+              <Doughnut 
+                data={statusData} 
+                options={{ cutout: '75%', plugins: { legend: { display: false } } }}
+              />
+              <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                <span className={`text-2xl font-black font-outfit ${dm ? 'text-white' : 'text-slate-800'}`}>{Math.round((stats.passed / (stats.total || 1)) * 100)}%</span>
+                <span className="text-[8px] font-bold uppercase tracking-widest text-emerald-500">Passed</span>
+              </div>
+            </div>
+            <div className="w-full space-y-4">
+              {[
+                { label: 'Verified', val: stats.passed, color: 'bg-cyan-500' },
+                { label: 'Anomalies', val: stats.warning, color: 'bg-amber-400' },
+                { label: 'Critical', val: stats.failed, color: 'bg-pink-500' }
+              ].map(item => (
+                <div key={item.label} className="flex justify-between items-center">
+                  <div className="flex items-center gap-3">
+                    <div className={`w-1.5 h-1.5 rounded-full ${item.color} shadow-lg shadow-current`}></div>
+                    <span className={`text-[10px] font-black uppercase tracking-widest ${dm ? 'text-slate-400' : 'text-slate-600'}`}>{item.label}</span>
+                  </div>
+                  <span className={`font-mono text-xs font-bold ${dm ? 'text-slate-300' : 'text-slate-600'}`}>{item.val}</span>
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
+        </ThreeDCard>
       </div>
 
       {/* Search and Filter Bar */}
-      <div className={`rounded-2xl border shadow-sm overflow-hidden flex flex-col ${dm ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'}`}>
+      <ThreeDCard className="w-full">
+        <div className={`rounded-2xl border shadow-sm overflow-hidden flex flex-col glass-panel ${dm ? 'border-slate-700/50' : 'border-white/50'}`}>
         <div className={`px-6 py-4 border-b flex flex-wrap items-center gap-4 ${dm ? 'border-slate-700' : 'border-slate-200'}`}>
           <div className={`flex items-center gap-2 flex-1 min-w-[200px] border rounded-lg px-3 py-2 ${dm ? 'bg-slate-900 border-slate-700' : 'bg-slate-50 border-slate-200'}`}>
             <i className={`fas fa-search text-xs ${dm ? 'text-slate-500' : 'text-slate-400'}`}></i>
@@ -374,7 +444,7 @@ const Dashboard: React.FC<DashboardProps> = ({ history, onSelect, onNew, onDelet
             <i className={`fas fa-clock-rotate-left ${dm ? 'text-slate-500' : 'text-slate-400'}`}></i>
             Recent Processing History
           </h2>
-          <span className={`text-[10px] font-black px-3 py-1 rounded-full uppercase tracking-widest ${dm ? 'bg-slate-700 text-slate-400' : 'bg-slate-100 text-slate-500'}`}>Live View</span>
+          <span className="text-[10px] font-black px-3 py-1 rounded-full uppercase tracking-widest bg-gradient-to-r from-cyan-500 to-purple-500 text-white shadow-sm">Live View</span>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left">
@@ -405,7 +475,7 @@ const Dashboard: React.FC<DashboardProps> = ({ history, onSelect, onNew, onDelet
                 </tr>
               ) : (
                 filteredHistory.map((item) => (
-                  <tr key={item.id} className={`transition-colors group ${selectedIds.includes(item.id) ? (dm ? 'bg-indigo-900/40' : 'bg-indigo-50/60') : (dm ? 'hover:bg-indigo-900/20' : 'hover:bg-indigo-50/30')}`}>
+                  <tr key={item.id} className={`transition-colors group ${selectedIds.includes(item.id) ? (dm ? 'bg-purple-900/40' : 'bg-purple-50/60') : (dm ? 'hover:bg-purple-900/20' : 'hover:bg-purple-50/30')}`}>
                     <td className={`px-6 py-4 text-center cursor-pointer`} onClick={() => handleSelectOne(item.id)}>
                       <input 
                         type="checkbox" 
@@ -424,7 +494,7 @@ const Dashboard: React.FC<DashboardProps> = ({ history, onSelect, onNew, onDelet
                       <div className="flex items-center gap-3">
                         <div className={`w-20 h-2 rounded-full overflow-hidden ${dm ? 'bg-slate-700' : 'bg-slate-100'}`}>
                           <div 
-                            className={`h-full ${item.overallConfidence > 0.8 ? 'bg-emerald-500' : 'bg-amber-500'}`}
+                            className={`h-full rounded-full transition-all ${item.overallConfidence > 0.8 ? 'bg-gradient-to-r from-cyan-500 to-emerald-500' : 'bg-gradient-to-r from-amber-400 to-orange-500'}`}
                             style={{ width: `${item.overallConfidence * 100}%` }}
                           />
                         </div>
@@ -450,7 +520,7 @@ const Dashboard: React.FC<DashboardProps> = ({ history, onSelect, onNew, onDelet
                       <div className="flex items-center justify-end gap-2">
                         <button 
                           onClick={() => onSelect(item)}
-                          className={`border px-4 py-1.5 rounded-lg text-[10px] font-black uppercase hover:bg-indigo-600 hover:text-white hover:border-indigo-600 transition-all shadow-sm ${dm ? 'bg-slate-900 border-slate-700 text-indigo-400' : 'bg-white border-slate-200 text-indigo-600'}`}
+                          className={`border px-4 py-1.5 rounded-lg text-[10px] font-black uppercase hover:bg-gradient-to-r hover:from-purple-500 hover:to-pink-500 hover:text-white hover:border-transparent transition-all shadow-sm ${dm ? 'bg-slate-900 border-slate-700 text-purple-400' : 'bg-white border-slate-200 text-purple-600'}`}
                         >
                           Inspect
                         </button>
@@ -471,7 +541,8 @@ const Dashboard: React.FC<DashboardProps> = ({ history, onSelect, onNew, onDelet
           </table>
         </div>
       </div>
-    </div>
+    </ThreeDCard>
+  </div>
   );
 };
 

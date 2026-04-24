@@ -7,16 +7,18 @@ export const processSemiCategorizedData = async (
   type: DataType,
   fileData?: { data: string, mimeType: string, name: string }
 ): Promise<ProcessResult> => {
-  const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+  const ai = new GoogleGenAI({ apiKey: import.meta.env.VITE_GEMINI_API_KEY });
   const model = "gemini-3-flash-preview";
   
   const parts: any[] = [];
   
+  const isAutoDetect = type === DataType.AUTO;
   const promptText = `
-    TASK: Perform a high-fidelity Single-Pass Extraction & Verification on the following ${type} document.
+    TASK: Perform a high-fidelity Single-Pass Extraction & Verification on the following ${isAutoDetect ? 'document (auto-detect the document type from: Resume, Invoice, System Logs, JSON/XML, Academic Paper, Spreadsheet/Excel)' : type + ' document'}.
     
     1. EXTRACTION: Identify all relevant entities and their values.
     2. VERIFICATION: Perform Syntactic (format), Semantic (meaning), and Contextual (logical) checks.
+    ${isAutoDetect ? '3. CLASSIFICATION: Determine the most appropriate document type and return it in detectedType.' : ''}
     
     OUTPUT: Return a clean JSON object matching the requested schema.
   `;
@@ -31,6 +33,42 @@ export const processSemiCategorizedData = async (
   }
   
   // Single Unified Run for Extraction + Verification
+  const schemaProperties: any = {
+    entities: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          field: { type: Type.STRING },
+          value: { type: Type.STRING },
+          confidence: { type: Type.NUMBER }
+        },
+        required: ["field", "value", "confidence"]
+      }
+    },
+    verificationChecks: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          type: { type: Type.STRING },
+          method: { type: Type.STRING },
+          status: { type: Type.STRING },
+          message: { type: Type.STRING },
+          details: { type: Type.STRING }
+        },
+        required: ["type", "method", "status", "message", "details"]
+      }
+    },
+    overallConfidence: { type: Type.NUMBER }
+  };
+  const requiredFields = ["entities", "verificationChecks", "overallConfidence"];
+
+  if (isAutoDetect) {
+    schemaProperties.detectedType = { type: Type.STRING };
+    requiredFields.push("detectedType");
+  }
+
   const mainPromise = ai.models.generateContent({
     model,
     contents: { parts },
@@ -38,36 +76,8 @@ export const processSemiCategorizedData = async (
       responseMimeType: "application/json",
       responseSchema: {
         type: Type.OBJECT,
-        properties: {
-          entities: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                field: { type: Type.STRING },
-                value: { type: Type.STRING },
-                confidence: { type: Type.NUMBER }
-              },
-              required: ["field", "value", "confidence"]
-            }
-          },
-          verificationChecks: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                type: { type: Type.STRING },
-                method: { type: Type.STRING },
-                status: { type: Type.STRING },
-                message: { type: Type.STRING },
-                details: { type: Type.STRING }
-              },
-              required: ["type", "method", "status", "message", "details"]
-            }
-          },
-          overallConfidence: { type: Type.NUMBER }
-        },
-        required: ["entities", "verificationChecks", "overallConfidence"]
+        properties: schemaProperties,
+        required: requiredFields
       }
     }
   });
@@ -99,7 +109,7 @@ export const processSemiCategorizedData = async (
   return {
     id: Math.random().toString(36).substr(2, 9),
     timestamp: new Date().toISOString(),
-    dataType: type,
+    dataType: isAutoDetect ? (Object.values(DataType).find(dt => dt !== DataType.AUTO && data.detectedType?.toLowerCase().includes(dt.toLowerCase())) || type) : type,
     rawText: fileData ? `[Source: ${fileData.name}]` : text,
     entities: data.entities,
     verificationResults: [
@@ -117,7 +127,7 @@ export const chatWithDocument = async (
   history: { role: 'user' | 'ai', text: string }[],
   result: ProcessResult
 ): Promise<string> => {
-  const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+  const ai = new GoogleGenAI({ apiKey: import.meta.env.VITE_GEMINI_API_KEY });
   const model = "gemini-3-flash-preview";
   const contents: any[] = [];
   

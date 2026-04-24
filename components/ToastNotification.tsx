@@ -34,10 +34,10 @@ const ToastItem: React.FC<{ toast: Toast; onRemove: (id: string) => void }> = ({
   }, [toast.id, onRemove]);
 
   const config = {
-    success: { bg: 'bg-emerald-600', icon: 'fa-circle-check' },
-    error: { bg: 'bg-rose-600', icon: 'fa-circle-xmark' },
-    warning: { bg: 'bg-amber-500', icon: 'fa-triangle-exclamation' },
-    info: { bg: 'bg-indigo-600', icon: 'fa-circle-info' },
+    success: { bg: 'bg-gradient-to-r from-emerald-500 to-cyan-500', icon: 'fa-circle-check' },
+    error: { bg: 'bg-gradient-to-r from-rose-500 to-pink-500', icon: 'fa-circle-xmark' },
+    warning: { bg: 'bg-gradient-to-r from-amber-500 to-orange-500', icon: 'fa-triangle-exclamation' },
+    info: { bg: 'bg-gradient-to-r from-purple-500 to-indigo-500', icon: 'fa-circle-info' },
   }[toast.type];
 
   return (
